@@ -1,0 +1,8 @@
+streamlit>=1.69,<2
+fastembed==0.10.0
+anthropic>=1.5,<2
+argon2-cffi>=25,<26
+PyJWT>=2.10,<3
+pydantic>=2.11,<3
+python-dotenv>=1.2,<2
+pytest>=8
