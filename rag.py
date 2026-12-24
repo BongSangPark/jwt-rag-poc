@@ -21,6 +21,10 @@ SYSTEM = (
 )
 
 
+class QuestionError(ValueError):
+    """질문 길이가 범위를 벗어남. 화면에 그대로 안내해도 되는 메시지."""
+
+
 class Draft(BaseModel):
     model_config = ConfigDict(extra="forbid")
     found: bool
@@ -65,7 +69,7 @@ def generate(question: str, chunks: list[store.Chunk]) -> Draft:
 def ask(db, user: store.User, question: str, *, embed_fn=None, generate_fn=None) -> tuple[Answer, list[store.Chunk]]:
     question = question.strip()
     if not 1 <= len(question) <= MAX_QUESTION:
-        raise ValueError(f"질문은 1~{MAX_QUESTION}자로 입력하세요.")
+        raise QuestionError(f"질문은 1~{MAX_QUESTION}자로 입력하세요.")
     chunks = store.search_chunks(db, user.level, (embed_fn or embed.embed_query)(question))
     refused = Answer(False, NOT_FOUND, ())
     if not chunks:
