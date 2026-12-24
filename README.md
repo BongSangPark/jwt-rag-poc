@@ -86,6 +86,7 @@ Copy-Item .env.example .env   # JWT_SECRET, ANTHROPIC_API_KEY, SEED_PASSWORD_* �
 7단계를 모두 마쳤습니다.
 
 ```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 400}}}%%
 flowchart TD
     S["설계 승인<br/>Streamlit · SQLite · 로컬 임베딩 · Claude"] --> T1
     T1["1. 환경 구성<br/>로컬 임베딩, 쿠키 확인"] --> T2
