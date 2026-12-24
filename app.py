@@ -130,6 +130,76 @@ def chat_screen(user):
     browse_section(user)
 
 
+def acting_user_id(db):
+    """콜백은 화면을 다시 그리기 전에 실행되므로 토큰을 여기서도 검증한다."""
+    user = auth.current_user(db, st.session_state.get("token"), auth.load_secret())
+    if user is None:
+        raise PermissionError("다시 로그인하세요.")
+    return user.id
+
+
+def run_admin_action(action):
+    try:
+        with store.connect() as db:
+            st.session_state.notice = ("success", action(db, acting_user_id(db)))
+    except (PermissionError, ValueError) as error:
+        st.session_state.notice = ("error", str(error))
+    except Exception as error:
+        logger.warning("관리자 작업 실패 (%s)", type(error).__name__)
+        st.session_state.notice = ("error", "저장하지 못했습니다. 잠시 후 다시 시도하세요.")
+
+
+def save_level():
+    username, level = st.session_state.target_user, st.session_state.target_level
+
+    def action(db, actor_id):
+        store.set_level(db, actor_id, username, level)
+        return f"{username} 등급을 {LEVELS[level]}(으)로 바꿨습니다."
+
+    run_admin_action(action)
+
+
+def add_document():
+    title, body = st.session_state.doc_title, st.session_state.doc_body
+    level = st.session_state.doc_level
+
+    def action(db, actor_id):
+        count = store.add_document(db, actor_id, title, body, level)
+        st.session_state.doc_title = st.session_state.doc_body = ""
+        return f"'{title.strip()}' 문서를 청크 {count}개로 저장했습니다."
+
+    run_admin_action(action)
+
+
+def level_label(level):
+    return f"{level} {LEVELS[level]}"
+
+
+def admin_screen(user):
+    notice = st.session_state.pop("notice", None)
+    if notice:
+        getattr(st, notice[0])(notice[1])
+    with store.connect() as db:
+        users = store.list_users(db, user.id)
+
+    st.subheader("유저 등급 변경")
+    with st.form("level_form"):
+        st.selectbox("유저", [u.username for u in users], key="target_user")
+        st.selectbox("새 등급", list(LEVELS), format_func=level_label, key="target_level")
+        st.form_submit_button("저장", key="save_level", on_click=save_level)
+    st.dataframe(
+        [{"아이디": u.username, "등급": level_label(u.level), "관리자": "O" if u.is_admin else ""} for u in users],
+        hide_index=True,
+    )
+
+    st.subheader("문서 추가")
+    with st.form("document_form"):
+        st.text_input("제목", key="doc_title")
+        st.text_area("본문 (빈 줄로 나눈 문단이 청크가 됩니다)", key="doc_body", height=200)
+        st.selectbox("열람 등급", list(LEVELS), format_func=level_label, key="doc_level")
+        st.form_submit_button("추가", key="add_document", on_click=add_document)
+
+
 def main():
     st.set_page_config(page_title="한빛테크 사내 문서 챗봇")
     st.title("한빛테크 사내 문서 챗봇")
@@ -147,7 +217,14 @@ def main():
         st.session_state.clear()
         st.session_state.logged_out = True
         st.rerun()
-    chat_screen(user)
+    if not user.is_admin:
+        chat_screen(user)
+        return
+    chat_tab, admin_tab = st.tabs(["챗봇", "관리자"])
+    with chat_tab:
+        chat_screen(user)
+    with admin_tab:
+        admin_screen(user)
 
 
 main()
