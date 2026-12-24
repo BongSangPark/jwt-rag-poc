@@ -2,11 +2,15 @@
 
 import math
 import os
+import re
+import secrets
 import sqlite3
 import struct
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+
+import embed
 
 ROOT = Path(__file__).parent
 
@@ -112,3 +116,64 @@ def create_user(db, username, password_hash, level, is_admin=False) -> int:
         "INSERT INTO users (username, password_hash, level, is_admin) VALUES (?, ?, ?, ?)",
         (username, password_hash, level, int(is_admin)),
     ).lastrowid
+
+
+# --- 관리자 작업: 화면에서 숨기는 것과 별개로 여기서 권한을 확인한다 ---
+
+MAX_TITLE, MAX_BODY, CHUNK_LIMIT = 100, 5000, 500
+
+
+def _require_admin(db, actor_id):
+    actor = get_user(db, actor_id)
+    if actor is None or not actor.is_admin:
+        raise PermissionError("관리자만 할 수 있습니다.")
+
+
+def _require_level(level):
+    if level not in (1, 2, 3):
+        raise ValueError("등급은 1, 2, 3 중 하나여야 합니다.")
+
+
+def list_users(db, actor_id) -> list[User]:
+    _require_admin(db, actor_id)
+    rows = db.execute("SELECT id, username, level, is_admin FROM users ORDER BY username")
+    return [User(r[0], r[1], r[2], bool(r[3])) for r in rows]
+
+
+def set_level(db, actor_id, username, level):
+    _require_admin(db, actor_id)
+    _require_level(level)
+    if db.execute("UPDATE users SET level = ? WHERE username = ?", (level, username)).rowcount != 1:
+        raise ValueError("없는 유저입니다.")
+
+
+def split_paragraphs(body: str, limit: int = CHUNK_LIMIT) -> list[str]:
+    """빈 줄로 문단을 나누고, 긴 문단은 limit 이하의 마지막 공백에서 자른다."""
+    pieces = []
+    for paragraph in re.split(r"\n\s*\n", body.replace("\r\n", "\n")):
+        rest = paragraph.strip()
+        while len(rest) > limit:
+            space = rest.rfind(" ", 0, limit + 1)
+            cut = space if space > 0 else limit
+            pieces.append(rest[:cut].rstrip())
+            rest = rest[cut:].lstrip()
+        if rest:
+            pieces.append(rest)
+    return pieces
+
+
+def add_document(db, actor_id, title, body, level, embed_fn=None) -> int:
+    _require_admin(db, actor_id)
+    _require_level(level)
+    title = title.strip()
+    if not 1 <= len(title) <= MAX_TITLE:
+        raise ValueError(f"제목은 1~{MAX_TITLE}자로 입력하세요.")
+    pieces = split_paragraphs(body) if len(body) <= MAX_BODY else []
+    if not pieces:
+        raise ValueError(f"본문은 1~{MAX_BODY}자로 입력하세요.")
+    # 임베딩을 모두 만든 뒤에 넣는다. 실패하면 문서가 반쪽으로 남지 않는다.
+    vectors = (embed_fn or embed.embed_passages)([f"{title}\n{piece}" for piece in pieces])
+    doc_id = f"D{secrets.token_hex(3)}"
+    for number, (piece, vector) in enumerate(zip(pieces, vectors, strict=True), 1):
+        insert_chunk(db, f"{doc_id}-{number}", doc_id, title, piece, level, vector)
+    return len(pieces)
