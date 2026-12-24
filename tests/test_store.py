@@ -1,3 +1,5 @@
+import re
+
 import pytest
 
 from store import connect, find_credentials, get_chunk, get_user, list_chunks, search_chunks
@@ -45,3 +47,13 @@ def test_seed_recreates_database(db_path):
     seed(db_path, {name: PASSWORD for name in USERS}, embed_fn=fake_passages)
     with connect(db_path) as db:
         assert len(list_chunks(db, 3)) == 15
+
+
+@pytest.mark.parametrize("table", ["users", "chunks"])
+def test_every_column_has_korean_description(db_path, table):
+    with connect(db_path) as db:
+        ddl = db.execute("SELECT sql FROM sqlite_master WHERE name = ?", (table,)).fetchone()[0]
+        columns = [row[1] for row in db.execute(f"PRAGMA table_info({table})")]
+    for column in columns:
+        line = next(line.strip() for line in ddl.splitlines() if line.strip().startswith(column + " "))
+        assert re.search(r"--.*[가-힣]", line), column
