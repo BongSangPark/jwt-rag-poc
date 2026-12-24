@@ -18,11 +18,33 @@
 
 ## 동작 방식
 
-```
-로그인 → argon2 비밀번호 확인 → JWT 발급 {sub: 유저ID, 1시간, HS256}
-질문   → 토큰 검증 → DB에서 현재 등급 조회
-       → SELECT ... WHERE min_level <= 내등급 ORDER BY 코사인 유사도 LIMIT 4
-       → 걸러진 청크만 Claude에 전달 → 답변 + 사용한 청크
+```mermaid
+sequenceDiagram
+    actor U as 사용자
+    participant A as Streamlit 앱
+    participant D as SQLite
+    participant E as 로컬 임베딩
+    participant C as Claude API
+
+    U->>A: 아이디, 비밀번호
+    A->>D: username으로 비밀번호 해시 조회
+    A->>A: argon2 비밀번호 확인
+    A-->>U: JWT 발급 (sub = 유저 ID, 1시간, HS256)
+
+    U->>A: 질문 + JWT
+    A->>A: 서명·만료 검증
+    A->>D: 유저 ID로 현재 level 조회
+    A->>E: 질문 임베딩
+    E-->>A: 숫자 384개
+    A->>D: min_level ≤ level 인 청크 중 코사인 유사도 상위 4개
+    D-->>A: 허용된 청크만
+    A->>C: 질문 + 허용된 청크
+    C-->>A: found, answer, source_ids
+    alt 근거 있음
+        A-->>U: 답변 + 사용한 청크
+    else 근거 없음 또는 권한 밖
+        A-->>U: 관련 자료를 찾지 못했습니다
+    end
 ```
 
 - **토큰에 등급을 넣지 않습니다.** 발급한 JWT는 회수할 수 없어, 토큰에 담으면 강등해도 만료 전까지 옛 권한이 남습니다. 등급과 관리자 여부는 매번 DB에서 읽습니다.
@@ -58,6 +80,25 @@ Copy-Item .env.example .env   # JWT_SECRET, ANTHROPIC_API_KEY, SEED_PASSWORD_* �
 | `embed.py` | 로컬 임베딩 |
 | `rag.py` | 검색 결과를 Claude에 전달하고 답을 검사 |
 | `seed.py`, `seed_data.py` | 문서와 시연 계정 생성 |
+
+## 구현 계획
+
+7단계를 모두 마쳤습니다.
+
+```mermaid
+flowchart TD
+    S["설계 승인<br/>Streamlit · SQLite · 로컬 임베딩 · Claude"] --> T1
+    T1["1. 환경 구성<br/>로컬 임베딩, 쿠키 확인"] --> T2
+    T2["2. 저장소와 인증<br/>등급별 청크 필터, JWT"] --> T3
+    T3["3. 검색과 답변<br/>Claude 호출, 고정 문구"] --> T4
+    T4["4. 관리자 기능<br/>등급 변경, 문서 추가"] --> T5
+    T5["5. 로그인·챗봇 화면"] --> T6
+    T6["6. 관리자 탭<br/>ego-lite 7개 시나리오 확인"] --> R
+    R{"전체 코드 검토<br/>심각한 문제?"} -->|없음| T7
+    T7["7. GitHub 공개<br/>시연 영상 녹화"] --> A["추가: 컬럼 한글 설명"]
+    classDef done fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
+    class S,T1,T2,T3,T4,T5,T6,T7,A done
+```
 
 ## PoC의 한계
 
